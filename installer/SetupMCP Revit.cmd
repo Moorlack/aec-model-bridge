@@ -4,10 +4,10 @@ chcp 65001 >nul
 set "AECMB_PRODUCT=Revit"
 set "AECMB_TITLE=AEC Model Bridge Revit setup"
 if /i "%~1"=="--self-updated" set "AECMB_SELF_UPDATED=1"
-title %AECMB_TITLE% v2026.11.03.03
+title %AECMB_TITLE% v2026.11.26.01
 
 echo.
-echo %AECMB_TITLE% v2026.11.03.03
+echo %AECMB_TITLE% v2026.11.26.01
 echo This script configures only the selected product without removing or replacing unrelated MCP servers.
 echo.
 
@@ -69,7 +69,7 @@ $StepNumber = 0
 $script:BridgeProduct = if ($env:AECMB_PRODUCT -eq 'Revit') { 'Revit' } else { 'AutoCAD' }
 $script:BridgeProductLabel = $script:BridgeProduct
 # Keep in sync with the title/echo lines above; self-update compares this value.
-$script:InstallerVersion = '2026.11.03.03'
+$script:InstallerVersion = '2026.11.26.01'
 if ($script:BridgeProduct -eq 'Revit') {
     $script:InstallerUpdateUrl = 'https://raw.githubusercontent.com/Moorlack/aec-model-bridge/main/installer/SetupMCP%20Revit.cmd'
     # Installed server checkout, its maintained fork and the server process marker.
@@ -2078,7 +2078,10 @@ function Configure-Antigravity {
 }
 
 function Repair-ClaudeArraySettings {
-    param([Parameter(Mandatory)]$Root)
+    # Windows PowerShell can collapse a one-element JSON array into a scalar on a read/write round trip.
+    # Restore only preferences that are arrays in the original file text; a value Claude stores as a
+    # string (for example launchPreviewStorage = "shared") must stay a string, or Claude refuses the file.
+    param([Parameter(Mandatory)]$Root, [string]$RawText)
 
     $preferencesProperty = $Root.PSObject.Properties['preferences']
     if (-not $preferencesProperty -or -not $preferencesProperty.Value) {
@@ -2092,6 +2095,9 @@ function Repair-ClaudeArraySettings {
 
         $value = $property.Value
         if ($value -is [System.Array]) {
+            continue
+        }
+        if (-not $RawText -or $RawText -notmatch ('"' + [regex]::Escape($property.Name) + '"\s*:\s*\[')) {
             continue
         }
 
@@ -2176,7 +2182,8 @@ function Configure-Claude {
         if (Test-Path -LiteralPath $claudeConfigPath) {
             Backup-File $claudeConfigPath | Out-Null
             try {
-                $root = Get-Content -LiteralPath $claudeConfigPath -Raw | ConvertFrom-Json
+                $rawConfig = Get-Content -LiteralPath $claudeConfigPath -Raw
+                $root = $rawConfig | ConvertFrom-Json
             }
             catch {
                 throw "The existing Claude configuration is invalid JSON and was not overwritten: $claudeConfigPath. $($_.Exception.Message)"
@@ -2184,9 +2191,10 @@ function Configure-Claude {
         }
         else {
             $root = [pscustomobject]@{}
+            $rawConfig = ''
         }
 
-        Repair-ClaudeArraySettings -Root $root
+        Repair-ClaudeArraySettings -Root $root -RawText $rawConfig
 
         $mcpServersProperty = $root.PSObject.Properties['mcpServers']
         if (-not $mcpServersProperty -or -not $mcpServersProperty.Value) {
@@ -2396,12 +2404,12 @@ function Configure-AutoCadClaude {
         New-Item -ItemType Directory -Path $directory -Force | Out-Null
         if (Test-Path -LiteralPath $claudeConfigPath) {
             Backup-File $claudeConfigPath | Out-Null
-            try { $root = Get-Content -LiteralPath $claudeConfigPath -Raw | ConvertFrom-Json }
+            try { $rawConfig = Get-Content -LiteralPath $claudeConfigPath -Raw; $root = $rawConfig | ConvertFrom-Json }
             catch { throw "The existing Claude configuration is invalid JSON and was not overwritten: $claudeConfigPath. $($_.Exception.Message)" }
         }
-        else { $root = [pscustomobject]@{} }
+        else { $root = [pscustomobject]@{}; $rawConfig = '' }
 
-        Repair-ClaudeArraySettings -Root $root
+        Repair-ClaudeArraySettings -Root $root -RawText $rawConfig
         $mcpProperty = $root.PSObject.Properties['mcpServers']
         if (-not $mcpProperty -or -not $mcpProperty.Value) {
             $mcpServers = [pscustomobject]@{}
